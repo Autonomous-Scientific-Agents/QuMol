@@ -566,7 +566,7 @@ let el = null, stage = null, cur = 0, maxSeen = 0, raf = 0, opts = null, ctx = n
 function build(){
   el = document.createElement('div'); el.id = 'lesson'; el.className = 'hidden';
   el.innerHTML = `<div class="lhead"><b>🌱 Atoms &amp; bonds</b><div class="ldots"></div><button class="lx" aria-label="Close the lesson">✕</button></div>
-    <svg class="lstage" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid meet"></svg>
+    <div class="lstagewrap"><svg class="lstage" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid meet"></svg></div>
     <div class="lpanel"><h3></h3><div class="ltext"></div><div class="ltask"></div><div class="lafter"></div>
       <div class="lnav"><button class="lback">‹ Back</button><button class="lshow">👀 Show me</button><button class="lnext">Next ›</button></div>
       <div class="lend"></div></div>`;

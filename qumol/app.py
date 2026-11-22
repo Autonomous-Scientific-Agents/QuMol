@@ -21,7 +21,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -578,7 +578,7 @@ def puzzle_solve(body: PuzzleSolve, player=Depends(current_player), con=Depends(
         raise HTTPException(400, str(e))
     now = time.time()
     seconds = max(0.0, now - row["started_at"])
-    lines = puzzles.score(cmp["rmsd"], seconds, p["n_atoms"])
+    lines = puzzles.score(cmp["rmsd"], seconds, p["n_atoms"], p["heavy"])
     total = max(0, sum(l[1] for l in lines))
     with db.write_lock(), con:
         first = _puzzle_status(con, pid, p["id"], row["day"]) is None
@@ -724,6 +724,37 @@ def _stats_query(con):
                   (SELECT COUNT(DISTINCT smiles) FROM submissions WHERE stable=1 AND in_pubchem=0) AS discoveries"""
     ).fetchone()
     return dict(r)
+
+
+# Cache busting: index.html loads app.js?v=<hash> and app.js imports lesson.js?v=<hash>, where the
+# hash covers both files. A deploy changes the URLs, so no browser or CDN can keep running an old
+# app.js against a new index.html, whatever cache lifetime a proxy imposes (Cloudflare does).
+_web_cache: dict = {}
+
+
+def _web_files() -> dict:
+    paths = [WEB_DIR / n for n in ("index.html", "app.js", "lesson.js")]
+    key = tuple(p.stat().st_mtime_ns for p in paths)
+    if _web_cache.get("key") != key:
+        index, app_js, lesson = (p.read_text(encoding="utf-8") for p in paths)
+        v = hashlib.sha256((app_js + lesson).encode()).hexdigest()[:10]
+        _web_cache.update(key=key, v=v,
+                          index=index.replace('src="app.js"', f'src="app.js?v={v}"'),
+                          app_js=app_js.replace("from './lesson.js'", f"from './lesson.js?v={v}'"))
+    return _web_cache
+
+
+if WEB_DIR.exists():
+    @app.get("/", include_in_schema=False)
+    @app.get("/index.html", include_in_schema=False)
+    def web_index():
+        return HTMLResponse(_web_files()["index"], headers={"Cache-Control": "no-cache"})
+
+    @app.get("/app.js", include_in_schema=False)
+    def web_app_js(v: str | None = None):
+        f = _web_files()
+        cache = "public, max-age=31536000, immutable" if v == f["v"] else "no-cache"
+        return Response(f["app_js"], media_type="text/javascript; charset=utf-8", headers={"Cache-Control": cache})
 
 
 # The game itself (index.html, app.js, vendor/). Mounted last so /api routes win.

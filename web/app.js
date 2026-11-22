@@ -1358,7 +1358,7 @@ async function submit(){
       const nRad = freeHeavy();
       if(nRad) lines.push(['Radical', 0, `${nRad} unpaired electron${nRad > 1 ? 's' : ''}`]);
       if(scorable && valenceState().charge.some(q => q)) lines.push(['Formal charges', 50]);
-      if(pubNew === true) lines.push(['Not in PubChem', Math.round(1000*10**(3/atoms.length)), `possibly new to science · 1000 × 10^(3/${atoms.length} atoms)`]);
+      if(pubNew === true) lines.push(['Not in PubChem', Math.round(1000*10**(3/atoms.length)), `rare find · 1000 × 10^(3/${atoms.length} atoms)`]);
       if(scorable){ const t = bondTypes(); lines.push(['Bond types', 20*t.length, t.join(', ')]); }
     }
     const score = already ? 0 : lines.reduce((s,l) => s + l[1], 0);
@@ -1380,7 +1380,7 @@ async function submit(){
 
 function askFreeBonds(free){
   return new Promise(resolve => {
-    const card = openCard();
+    const card = openCard(() => done('cancel'));
     const radicalOK = free <= MAX_RADICALS;
     card.innerHTML = `<h2>${free} free bond${free > 1 ? 's' : ''} left</h2>
       <p>Some atoms still have room for more bonds. Fill them with hydrogens, or keep them as
@@ -1470,7 +1470,20 @@ function lineEl(label, pts, sub, cls='', link=null){
   const p = document.createElement('div'); p.className = 'pts' + (pts === 0 ? ' zero' : ''); p.textContent = typeof pts === 'number' ? `+${pts.toLocaleString()}` : pts;
   d.append(l, p); return d;
 }
-function openCard(){ const card = $('card'); card.innerHTML = ''; card.className = 'card'; $('ov').classList.remove('hidden'); return card; }
+// A tap on the dimmed background (or Escape) closes the card. Pass onDismiss to run something
+// instead (a question treats it as its cancel choice), or null for cards that must be answered.
+let cardDismiss = null;
+const hideCard = () => { $('ov').classList.add('hidden'); SFX.tick(); };
+function openCard(onDismiss = hideCard){
+  const card = $('card'); card.innerHTML = ''; card.className = 'card'; $('ov').classList.remove('hidden');
+  cardDismiss = onDismiss; return card;
+}
+let ovDownOutside = false;  // only a tap that starts and ends outside the card closes it, not a text drag
+$('ov').addEventListener('pointerdown', e => { ovDownOutside = e.target === $('ov'); });
+$('ov').addEventListener('click', e => { if(e.target === $('ov') && ovDownOutside && cardDismiss) cardDismiss(); });
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape' && !$('ov').classList.contains('hidden') && cardDismiss) cardDismiss();
+});
 function closeBtn(card, text='Keep building'){
   const b = document.createElement('button'); b.id = 'ovBtn'; b.textContent = text;
   b.onclick = () => { $('ov').classList.add('hidden'); SFX.tick(); };
@@ -1498,7 +1511,9 @@ async function showScore({lines, score, discovery, name=null, formula:form=null,
   else if(pubchem && pubchem.known === false) pc.textContent = 'Not in PubChem';
   else if(smiles) pc.textContent = 'PubChem check unavailable';
   if(pc.textContent) card.appendChild(pc);
-  if(discovery){ const w = document.createElement('div'); w.className = 'wow'; w.textContent = '🚀 Possibly new to science'; card.appendChild(w); }
+  if(discovery){ const w = document.createElement('div'); w.className = 'wow'; w.textContent = '🚀 Rare find!'; card.appendChild(w);
+    const n = document.createElement('div'); n.className = 'wownote';
+    n.textContent = "Not among PubChem's 100+ million known compounds. It may still be known elsewhere, or be hard to make in a real lab."; card.appendChild(n); }
   if(warning){ const w = document.createElement('div'); w.className = 'warnbox'; w.textContent = '⚠️ ' + warning; card.appendChild(w); }
   for(let i=0;i<lines.length;i++){ const [l,p,sub] = lines[i]; card.appendChild(lineEl(l, p, sub)); SFX.tick(i); await sleep(330); }
   const t = document.createElement('div'); t.id = 'ovTotal'; t.textContent = '0'; card.appendChild(t);
@@ -1581,7 +1596,7 @@ function showHelp(){
   <p><b>📏 Measure</b> — shows bond lengths (Å) on the bonds and the angles (°) around the atom you tap or drag, live as you move it. Typical values: C–H 1.09, C–C 1.54, C=C 1.34, C=O 1.21 Å; 109.5° around a carbon with four bonds, 120° with a double bond.</p>
   <p><b>Charges & radicals</b> — O can make a 3rd bond (N a 4th): QuMol gives it a + charge and a neighbor the −, like ⁻C≡O⁺. If bonds are left free when you Build, you can fill them with H or keep a radical (up to 2 unpaired electrons).</p>
   <p><b>XYZ</b> — shows the formula and coordinates as you build; edit the numbers to reshape the molecule directly.</p>
-  <p><b>🧩 Puzzles</b> — you get a molecule's name, formula and SMILES; build it as close to its experimental 3D structure as you can, against the clock. Five daily puzzles from easy to hard, plus random ones. <b>Next puzzle</b> takes you straight to the next one you haven't solved. Leaderboards rank by puzzles solved, then total time. After you solve one, the experimental structure appears as a green outline over yours.</p>
+  <p><b>🧩 Puzzles</b> — you get a molecule's name, formula and SMILES; build it as close to its experimental 3D structure as you can, against the clock. Five daily puzzles from easy to hard, plus random ones; harder puzzles (more ★) multiply your points, up to ×3. <b>Next puzzle</b> takes you straight to the next one you haven't solved. Leaderboards rank by puzzles solved, then total time. After you solve one, the experimental structure appears as a green outline over yours.</p>
   <p><b>🧙 Cauldron</b> — in the alchemy lab, tap C, N, O or H to drop atoms into the cauldron, one at a time (drag an atom to move it, tap it to scoop it out), set the temperature and the cooking time (15 fs to 1 ps), then press Cook. When it's done, sprinkle hydrogens on the free bonds and add the molecules to your collection. The atoms fly around, collide and bond on their own, simulated live with a reactive machine-learned potential. Pick a molecule from the pot: it gets hydrogens on every free bond, and you Build it like any other. Cooked molecules don't earn hand-built or geometry points, and have their own Chefs leaderboard.</p>
   <p><b>Points</b> — new QuMol formula +1000, new molecule (SMILES) +100, energy records, stable +50, hand-built +50, geometry skill up to +100, formal charges +50, <b>+20 for each bond type</b> in the molecule (C–H, C–C, C=C, C–O, …), and a huge bonus if it's <b>not in PubChem</b>: 1000 × 10^(3 / number of atoms), so the smaller the molecule, the bigger the prize (31,623 for 2 atoms, 10,000 for 3, 2,154 for 9). Molecules you already collected score 0.</p>
   <p style="opacity:.7">On a computer, hover over any button to see what it does. Loaded examples don't earn geometry or hand-built points; edited XYZ doesn't earn the hand-built bonus.</p>
@@ -1709,7 +1724,7 @@ function editEmail(current){
 }
 
 function showWelcome(err=''){
-  const card = openCard();
+  const card = openCard(null);  // a nickname is needed to play
   card.innerHTML = `<h2>Welcome to QuMol</h2>
     <p>You played with building blocks as a kid. Now play with the universe's: <b>atoms</b>.</p>
     <p>Pick a nickname. It shows on the leaderboards, and it's how we credit you if your molecules end up in a published dataset.</p>
@@ -1734,7 +1749,7 @@ function showWelcome(err=''){
   rec.onclick = () => showRecover();
 }
 function showRecoveryCode(code){
-  const card = openCard();
+  const card = openCard(null);  // make sure the code is seen and saved
   card.innerHTML = `<h2></h2>
     <p>This is your <b>recovery code</b>. Save it (screenshot or password manager). It's the only way to get your account back on a new phone or browser.</p>
     <div class="code"></div>`;
@@ -1744,7 +1759,7 @@ function showRecoveryCode(code){
   if(!LS.get('qm.seenHelp', false)){ LS.set('qm.seenHelp', true); $('ovBtn').onclick = () => showIntro(); }
 }
 function showRecover(){
-  const card = openCard();
+  const card = openCard(null);
   card.innerHTML = `<h2>Recover your account</h2>
     <input id="recNick" placeholder="Nickname" maxlength="24">
     <input id="recCode" placeholder="XXXX-XXXX-XXXX-XXXX" autocapitalize="characters">
@@ -1790,6 +1805,7 @@ async function showLeaderboard(cat = lbCurrent){
 // While a puzzle runs: no examples, no XYZ editing, no measuring; the player's own work is
 // set aside and comes back on exit.
 let puzzle = null, ghostShown = false, pzTimer = null;
+const stars = n => '★'.repeat(n) + '☆'.repeat(Math.max(0, 5 - n));  // puzzle difficulty, 1 to 5
 const ghostGroup = new THREE.Group(); world.add(ghostGroup);
 const ghostMat = new THREE.MeshBasicMaterial({color:0x20d3a7, transparent:true, opacity:0.28, depthWrite:false});
 const ghostBondMat = new THREE.MeshBasicMaterial({color:0x20d3a7, transparent:true, opacity:0.35, depthWrite:false});
@@ -1810,14 +1826,14 @@ async function showPuzzles(){
   try{ d = await api('/api/puzzles/daily'); }catch(e){ return toast(e.message); }
   const card = openCard();
   card.innerHTML = `<h2>🧩 Puzzles</h2>
-    <p>You get the name, formula and SMILES. Build it by hand, as close to its <b>experimental 3D structure</b> as you can; the clock starts when you open the puzzle. Use 📏 Measure to check bond lengths and angles. Leaderboards rank by puzzles solved, then by total time. Your first solve of each puzzle counts.</p>
+    <p>You get the name, formula and SMILES. Build it by hand, as close to its <b>experimental 3D structure</b> as you can; the clock starts when you open the puzzle. Use 📏 Measure to check bond lengths and angles. Harder puzzles (more ★) multiply your points, up to ×3. Leaderboards rank by puzzles solved, then by total time. Your first solve of each puzzle counts.</p>
     <h3 class="pzday"></h3><div class="pzlist"></div>`;
   const allDone = d.puzzles.length && d.puzzles.every(p => p.solved_score !== null && p.solved_score !== undefined);
   card.querySelector('.pzday').textContent = `Today's puzzles · ${d.day}${allDone ? ' · 🎉 all solved!' : ''}`;
   const list = card.querySelector('.pzlist');
   for(const p of d.puzzles){
     const done = p.solved_score !== null && p.solved_score !== undefined;
-    const row = lineEl(`${p.slot}. ${p.name}`, done ? '✓ solved' : `${p.heavy} heavy`, null, done ? 'me' : '');
+    const row = lineEl(`${p.slot}. ${p.name}`, done ? '✓ solved' : `${stars(p.difficulty)} ×${p.multiplier}`, null, done ? 'me' : '');
     const f = document.createElement('small'); formulaInto(f, p.formula);
     const smi = document.createElement('span'); smi.className = 'smi'; smi.textContent = p.smiles;
     f.append('  ·  ', smi, p.note ? '  ·  ' + p.note : '');
@@ -1879,7 +1895,7 @@ async function startPuzzle(req){
   changed();
   formulaInto($('pzTitle'), ''); $('pzTitle').textContent = `🧩 ${r.puzzle.name} · `;
   const f = document.createElement('span'); formulaInto(f, r.puzzle.formula); $('pzTitle').appendChild(f);
-  $('pzSub').textContent = [`SMILES ${r.puzzle.smiles}`, r.puzzle.note, r.practice ? 'practice: already solved, not counted' : null].filter(Boolean).join(' · ');
+  $('pzSub').textContent = [`SMILES ${r.puzzle.smiles}`, `${stars(r.puzzle.difficulty)} ×${r.puzzle.multiplier} points`, r.puzzle.note, r.practice ? 'practice: already solved, not counted' : null].filter(Boolean).join(' · ');
   clearInterval(pzTimer);
   pzTimer = setInterval(() => { if(puzzle) $('pzTimer').textContent = fmtTime((performance.now() - puzzle.t0)/1000); }, 500);
   $('pzTimer').textContent = '0:00';

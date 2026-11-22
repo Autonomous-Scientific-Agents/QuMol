@@ -10,6 +10,8 @@ Scoring (server-side; the client never sees the reference before solving):
 - Geometry: 1000 * exp(-RMSD / 0.25 Å), RMSD over all atoms after the best symmetry-
   equivalent atom mapping and best rotation (mirror images allowed),
 - Speed: up to 500, decaying with time; slower decay for bigger molecules.
+- Difficulty: harder puzzles pay more. Levels 1-5 follow the daily slots (heavy atoms
+  1-2, 3, 4, 5, 6+), and geometry + speed is multiplied by 1x, 1.5x, 2x, 2.5x, 3x.
 The player is given the name, formula and SMILES; the 3D structure is the challenge.
 Only a player's first solve of a puzzle counts: once in free play and once per daily
 puzzle. Puzzle leaderboards rank by puzzles solved (each puzzle once), then by lowest
@@ -37,6 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent / "puzzles"
 DAILY_BINS = [(1, 2), (3, 3), (4, 4), (5, 5), (6, 10)]  # heavy atoms per daily slot, easy to hard
 GEOMETRY_MAX, GEOMETRY_SCALE = 1000, 0.25   # points, Å
 SPEED_MAX, SPEED_SECONDS_PER_ATOM = 500, 20.0
+DIFFICULTY_STEP = 0.5        # each difficulty level above 1 adds this much to the multiplier
 MAX_MAPPINGS = 5000          # heavy-atom graph matches tried
 MAX_H_PERMUTATIONS = 1000    # hydrogen orderings tried exhaustively per heavy-atom match
 MAX_FITS = 20000             # alignments tried per solve, across all heavy-atom matches
@@ -108,12 +111,24 @@ def reset_cache():
         _cache = None
 
 
+def difficulty(heavy: int) -> int:
+    """1 (easy) to 5 (hard): which daily slot a puzzle with this many heavy atoms falls in."""
+    for level, (lo, hi) in enumerate(DAILY_BINS, start=1):
+        if heavy <= hi:
+            return level
+    return len(DAILY_BINS)
+
+
+def multiplier(heavy: int) -> float:
+    return 1 + DIFFICULTY_STEP * (difficulty(heavy) - 1)
+
+
 def public(p: dict) -> dict:
     """What a player sees before solving: name, formula and SMILES, but no coordinates."""
     rad = p["multiplicity"] - 1
     return {
         "id": p["id"], "name": p["name"], "formula": p["formula"], "smiles": p["smiles"], "heavy": p["heavy"],
-        "n_atoms": p["n_atoms"],
+        "n_atoms": p["n_atoms"], "difficulty": difficulty(p["heavy"]), "multiplier": multiplier(p["heavy"]),
         "note": f"radical: {rad} unpaired electron{'s' if rad > 1 else ''}" if rad else None,
         "source": (p["source"] or {}).get("text"),
     }
@@ -292,10 +307,14 @@ def compare(puzzle: dict, symbols, coords, bonds) -> dict:
     return {"rmsd": rmsd, "ghost": ghost, "diffs": diffs[:3]}
 
 
-def score(rmsd: float, seconds: float, n_atoms: int) -> list[list]:
+def score(rmsd: float, seconds: float, n_atoms: int, heavy: int = 1) -> list[list]:
     geo = round(GEOMETRY_MAX * math.exp(-rmsd / GEOMETRY_SCALE))
     speed = round(SPEED_MAX * math.exp(-seconds / (SPEED_SECONDS_PER_ATOM * n_atoms)))
     m, s = divmod(int(round(seconds)), 60)
     lines = [["Geometry match", geo, f"RMSD {rmsd:.3f} Å from experiment"],
              ["Speed", speed, f"solved in {m}:{s:02d}"]]
+    level, mult = difficulty(heavy), multiplier(heavy)
+    if level > 1:  # the bonus is its own line, so the lines still add up to the total
+        lines.append(["Difficulty bonus", round((geo + speed) * (mult - 1)),
+                      f"{'★' * level}{'☆' * (len(DAILY_BINS) - level)} · ×{mult:g} for {heavy} heavy atoms"])
     return lines

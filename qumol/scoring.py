@@ -210,7 +210,7 @@ def submit(con, player_id: int, symbols, coords, bonds, input_method: str = "han
         late_discovery = already and not claimed and bonus_ok and known is False
         n_atoms = len(mol.symbols)
         pubchem_line = ["Not in PubChem", not_in_pubchem_bonus(n_atoms),
-                        f"possibly new to science · 1000 × 10^(3/{n_atoms} atoms)"]
+                        f"rare find · 1000 × 10^(3/{n_atoms} atoms)"]
         if already:
             lines.append(["Already collected", 0, None])
             if late_discovery:

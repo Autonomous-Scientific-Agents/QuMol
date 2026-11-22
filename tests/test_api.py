@@ -150,7 +150,7 @@ def test_local_pubchem_table(client, tmp_path, monkeypatch):
     # not in the table (and the web check is off in tests): counts as new
     co = {"atoms": [{"el": "C", "x": 0, "y": 0, "z": 0}, {"el": "O", "x": 1.13, "y": 0, "z": 0}], "bonds": [[0, 1, 3]]}
     j = client.post("/api/submissions", json=co, headers=h).json()
-    assert ["Not in PubChem", 31623, "possibly new to science · 1000 × 10^(3/2 atoms)"] in j["lines"] and j["discovery"]
+    assert ["Not in PubChem", 31623, "rare find · 1000 × 10^(3/2 atoms)"] in j["lines"] and j["discovery"]
     # stereo variant only in the table: matched on the connectivity block of the InChIKey
     from qumol import pubchem
     assert pubchem.lookup_local("JVTAAEKCZFNVCJ-UHFFFAOYSA-N")[:2] == (True, 107689)

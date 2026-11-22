@@ -226,3 +226,14 @@ def test_mapping_search_is_bounded(monkeypatch):
     assert sum(1 for _ in puzzles._mappings(p, symbols, bonds, x)) == 12  # D6h: 12 heavy-atom matches
     monkeypatch.setattr(puzzles, "MAX_FITS", 5)
     assert sum(1 for _ in puzzles._mappings(p, symbols, bonds, x)) == 5
+
+
+def test_harder_puzzles_score_more():
+    from qumol import puzzles
+    assert [puzzles.difficulty(h) for h in (1, 2, 3, 4, 5, 6, 10, 14)] == [1, 1, 2, 3, 4, 5, 5, 5]
+    easy = puzzles.score(0.1, 30, 5, heavy=1)
+    hard = puzzles.score(0.1, 30, 5, heavy=6)
+    assert len(easy) == 2 and hard[-1][0] == "Difficulty bonus"
+    base = sum(l[1] for l in easy)
+    assert sum(l[1] for l in hard) == base + round(base * 2)  # x3 at level 5
+    assert puzzles.public(next(iter(puzzles.load().values())))["difficulty"] in range(1, 6)

@@ -196,7 +196,7 @@ The score card shows the compound's name, formula, SMILES and PubChem link at th
 | Saddle point | 0 | the structure rolled off a saddle point to a minimum |
 | Radical | 0 | number of unpaired electrons |
 | Formal charges | +50 | e.g. ⁻C≡O⁺, nitro groups |
-| Not in PubChem | 1,000 × 10^(3 / atoms) | possibly new to science; all atoms count, hydrogens included: 31,623 for 2 atoms, 10,000 for 3, 2,154 for 9, approaching 1,000 for large molecules; stable molecules only (later also verified transition states) |
+| Not in PubChem | 1,000 × 10^(3 / atoms) | a rare find (not proof it is new to science); all atoms count, hydrogens included: 31,623 for 2 atoms, 10,000 for 3, 2,154 for 9, approaching 1,000 for large molecules; stable molecules only (later also verified transition states) |
 | Bond types | +20 per bond type | each distinct element pair and bond order counts once (C–H, C–C, C=C, C–O, …); ethanol has 4 types, so +80; stable molecules only (later also verified transition states) |
 
 All points need a **stable** molecule with a readable SMILES. Otherwise the card shows *Optimization failed*, *Not converged* or *Unstable* in place of *Stable*, and every line scores 0. Resubmitting a molecule you already have is stored but scores 0 (*Already collected*). Point values live in `POINTS` in `qumol/scoring.py`.
@@ -219,7 +219,8 @@ The 🧩 button opens puzzles: the player gets a molecule's name, formula and SM
 - The molecule must be the target (same SMILES as QuMol computes for the reference). A wrong build gets a tip and the clock keeps running.
 - **Geometry match:** 1000 × exp(−RMSD / 0.25 Å). The RMSD is over all atoms, after the best symmetry-equivalent atom mapping and the best rotation (mirror images allowed).
 - **Speed:** up to 500, decaying with time, more slowly for bigger molecules.
-- The two lines add up to the puzzle score, which goes into the player's ⭐ total. Only counted solves score; a practice solve scores 0.
+- **Difficulty bonus:** harder puzzles pay more. Each puzzle has a level from 1 to 5 (★), the same bins as the daily slots: 1–2, 3, 4, 5 and 6+ heavy atoms. Geometry + speed is multiplied by 1×, 1.5×, 2×, 2.5× or 3×, and the extra shows as its own line.
+- The lines add up to the puzzle score, which goes into the player's ⭐ total. Only counted solves score; a practice solve scores 0.
 - After solving, the experimental structure appears as a green outline over the player's, with the bond lengths that differ most.
 - During a puzzle, examples and XYZ editing are off (📏 Measure stays on, to help match the lengths and angles); the player's own work comes back on exit.
 

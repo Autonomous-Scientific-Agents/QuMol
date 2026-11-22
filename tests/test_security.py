@@ -144,3 +144,16 @@ def test_client_ip_from_cloudflare_header(monkeypatch):
     assert qapp.client_ip(req({"cf-connecting-ip": "2001:db8::1"})) == "2001:db8::1"
     assert qapp.client_ip(req({"cf-connecting-ip": "<script>"})) == "127.0.0.1"  # junk: fall back
     assert qapp.client_ip(req({})) == "127.0.0.1"
+
+
+def test_game_files_are_versioned(client):
+    import re
+
+    html = client.get("/").text
+    v = re.search(r'src="app\.js\?v=([0-9a-f]+)"', html).group(1)
+    r = client.get(f"/app.js?v={v}")
+    assert f"from './lesson.js?v={v}'" in r.text and "immutable" in r.headers["cache-control"]
+    assert r.headers["content-type"].startswith("text/javascript")
+    assert client.get("/app.js").headers["cache-control"] == "no-cache"  # unversioned: always re-check
+    assert client.get("/index.html").headers["cache-control"] == "no-cache"
+    assert client.get(f"/lesson.js?v={v}").status_code == 200
