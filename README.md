@@ -106,10 +106,34 @@ METHOD=uma PROXY=cloudflare bash deploy/install-macos.sh                        
 METHOD=uma CF_TOKEN_FILE=~/.cloudflared/qumol-tunnel.token bash deploy/install-macos.sh   # plus the Cloudflare Tunnel
 ```
 
-It runs the server, and optionally `cloudflared` (downloaded and checksum-verified), as LaunchAgents. Logs go to `~/qumol/data/logs/`. Differences from Linux:
+It runs the server, and optionally `cloudflared` (downloaded and checksum-verified), as LaunchAgents. Logs go to `~/qumol/data/logs/`.
 
-- A LaunchAgent runs only while you're logged in, so turn on automatic login and disable sleep (`sudo pmset -a sleep 0`) on a dedicated server.
-- macOS has no systemd sandbox: the server runs as your user.
+For a dedicated server, use **daemon mode** instead (it asks for sudo):
+
+```bash
+MODE=daemon METHOD=uma CF_TOKEN_FILE=~/.cloudflared/qumol-tunnel.token bash deploy/install-macos.sh
+MODE=daemon METHOD=uma MIGRATE_FROM=~/qumol/data CF_TOKEN_FILE=... bash deploy/install-macos.sh   # move an agent-mode install over
+```
+
+- The server runs as a hidden `_qumol` user and the tunnel as `_cloudflared`. Neither can read your home folder, and the server can't read the tunnel token.
+- The code is in `/usr/local/qumol`, readable by the service but not writable. The data is in `/usr/local/qumol/data`, which only `_qumol` can open. Logs go to `/Library/Logs/qumol/`, readable by admins.
+- It starts at boot without anyone logged in. With FileVault on, someone still has to unlock the disk after a reboot.
+
+In both modes the models are downloaded at install time and the server runs with `HF_HUB_OFFLINE=1`, so it never holds the Hugging Face token. Re-run the same command to update.
+
+`deploy/macos-harden.sh` locks down the Mac itself:
+
+- ssh: keys only.
+- The application firewall, with stealth mode.
+- AirPlay Receiver off.
+- Your home folder readable only by you.
+
+It leaves Bluetooth, Handoff and Universal Clipboard alone.
+
+Differences from Linux:
+
+- A LaunchAgent runs only while you're logged in. Disable sleep (`sudo pmset -a sleep 0`) on any server.
+- macOS has no systemd sandbox. Agent mode runs as your user, and daemon mode uses separate users instead.
 - UMA runs on the CPU, because fairchem accepts only `cpu` or `cuda`, not Apple's `mps`.
 - Never run the same tunnel token on two servers at once: Cloudflare would split players between two databases.
 
