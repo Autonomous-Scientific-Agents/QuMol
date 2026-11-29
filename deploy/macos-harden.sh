@@ -33,16 +33,21 @@ sudo install -o root -g wheel -m 644 "$TMP" "$CONF"; rm -f "$TMP"
 if ! sudo /usr/sbin/sshd -t; then
   sudo rm -f "$CONF"; echo "!! sshd rejected the settings; removed $CONF"; exit 1
 fi
-sudo /usr/sbin/sshd -T 2>/dev/null | grep -E '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin) ' | sed 's/^/    /'
+sudo /usr/sbin/sshd -T 2>&1 | grep -E '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin) ' | sed 's/^/    /' || true
 # macOS starts sshd per connection, so new logins use this at once; open sessions stay open.
 
 echo "==> Firewall"
 FW=/usr/libexec/ApplicationFirewall/socketfilterfw
-sudo "$FW" --setglobalstate on >/dev/null
-sudo "$FW" --setstealthmode on >/dev/null
-sudo "$FW" --setallowsigned on >/dev/null        # Apple-signed services (sshd, sharingd) allowed
-sudo "$FW" --setblockall off >/dev/null          # keeps Continuity and AirDrop working
-"$FW" --getglobalstate --getstealthmode | sed 's/^/    /'
+# Report a failing option instead of stopping: some differ between macOS versions.
+fw() { sudo "$FW" "$@" >/dev/null 2>&1 || echo "    ($FW $* failed)"; }
+fw --setglobalstate on
+fw --setstealthmode on
+fw --setallowsigned on        # Apple-signed services (sshd, sharingd) allowed
+fw --setblockall off          # keeps Continuity and AirDrop working
+"$FW" --getglobalstate --getstealthmode 2>&1 | sed 's/^/    /' || true
+if ! "$FW" --getglobalstate 2>/dev/null | grep -qiE 'enabled|State = 1'; then
+  echo "    still off: turn it on in System Settings > Network > Firewall (and Options > stealth mode)"
+fi
 
 if [ -z "${SKIP_AIRPLAY:-}" ]; then
   echo "==> AirPlay Receiver off"
