@@ -97,6 +97,22 @@ The game is meant to be safe to expose publicly through Tailscale Funnel.
 
 After deploying, check that `journalctl -u qumol` shows players' real IP addresses. The per-IP limits depend on Tailscale passing them through.
 
+### On a Mac (LaunchAgent)
+
+`deploy/install-macos.sh` does the same on macOS without sudo. It needs the Xcode Command Line Tools (`xcode-select --install`) and [uv](https://docs.astral.sh/uv/).
+
+```bash
+METHOD=uma PROXY=cloudflare bash deploy/install-macos.sh                         # server only
+METHOD=uma CF_TOKEN_FILE=~/.cloudflared/qumol-tunnel.token bash deploy/install-macos.sh   # plus the Cloudflare Tunnel
+```
+
+It runs the server, and optionally `cloudflared` (downloaded and checksum-verified), as LaunchAgents. Logs go to `~/qumol/data/logs/`. Differences from Linux:
+
+- A LaunchAgent runs only while you're logged in, so turn on automatic login and disable sleep (`sudo pmset -a sleep 0`) on a dedicated server.
+- macOS has no systemd sandbox: the server runs as your user.
+- UMA runs on the CPU, because fairchem accepts only `cpu` or `cuda`, not Apple's `mps`.
+- Never run the same tunnel token on two servers at once: Cloudflare would split players between two databases.
+
 ## Configuration
 
 | Variable | Default | Meaning |
