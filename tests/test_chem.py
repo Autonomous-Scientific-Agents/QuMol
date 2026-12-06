@@ -230,3 +230,58 @@ def test_uma_compile_check(monkeypatch):
 
     monkeypatch.setattr(ase_calc.shutil, "which", lambda name: None)
     assert ase_calc._can_compile() is False
+
+
+def test_merged_pool_one_model_per_composition():
+    """UMA's per-composition pool, with EMT standing in for the merged models."""
+    import threading
+
+    pytest.importorskip("ase")
+    from ase import Atoms
+    from ase.calculators.emt import EMT
+
+    from qumol.calculators.ase_calc import ASECalculator, _MergedPool
+
+    made = []
+
+    def make(unit):
+        made.append(unit)
+        return EMT()
+
+    pool = _MergedPool(base={"weights": [1, 2, 3]}, size=2, make_calc=make)
+
+    def at(symbols, spin=1):
+        a = Atoms(symbols, positions=np.arange(3 * len(symbols), dtype=float).reshape(-1, 3))
+        a.info.update(charge=0, spin=spin)
+        return a
+
+    water = pool.calculator_for(at("OHH"))
+    assert pool.calculator_for(at("HOH")) is water  # same composition, any atom order
+    assert pool.calculator_for(at("OHH", spin=3)) is not water  # another spin: another model
+    assert made[0] is not pool._base and made[0] == pool._base  # each gets its own copy
+    pool.calculator_for(at("CO"))  # a third composition evicts the oldest (size 2)
+    assert pool.calculator_for(at("OHH")) is not water and len(made) == 4
+
+    # Optimizations through a pool agree with the shared-calculator path, also in parallel.
+    calc = ASECalculator("emt", "ase", lambda: _MergedPool(base=None, make_calc=lambda u: EMT()), kind="test")
+    ref = ASECalculator("emt", "ase", EMT, kind="test")
+    water_m = validate(["O", "H", "H"], [[0, 0, 0], [0.96, 0, 0], [-0.24, 0.93, 0]], [(0, 1, 1), (0, 2, 1)])
+    co2 = validate(["C", "O", "O"], [[0, 0, 0], [1.3, 0, 0], [-1.1, 0.2, 0]], [(0, 1, 2), (0, 2, 2)])
+    want = {id(m): ref.optimize(m).e_opt for m in (water_m, co2)}
+    errors = []
+
+    def run(m):
+        for _ in range(3):
+            if abs(calc.optimize(m).e_opt - want[id(m)]) > 1e-9:
+                errors.append("wrong energy")
+
+    threads = [threading.Thread(target=run, args=(m,)) for m in (water_m, co2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    # The shared calculator (warm-up, cooking with UMA) also routes through the pool.
+    a = at("OHH")
+    a.calc = calc.calc
+    assert np.isfinite(a.get_potential_energy())

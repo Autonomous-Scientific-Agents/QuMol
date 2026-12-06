@@ -15,7 +15,8 @@
 #   TS_PORT   HTTPS port on the tailnet name: 443, 8443 or 10000 (default: 8443,
 #             so it won't replace anything you already serve on 443)
 #   REF       git tag or commit to deploy instead of the latest main (recommended once you tag releases)
-#   UMA_SETTINGS  fairchem inference settings for METHOD=uma: default | batch (default: default)
+#   UMA_SETTINGS  inference settings for METHOD=uma: auto | merged | default | batch (default: auto,
+#                 which is merged on a CPU and fairchem's default on a GPU; see QUMOL_UMA_SETTINGS in the README)
 #   PROXY     cloudflare = the site is served through a Cloudflare Tunnel (e.g. qumol.xyz): rate limits
 #             use the player's address from CF-Connecting-IP. Use with TAILSCALE=serve or off, not funnel.
 set -euo pipefail
@@ -65,7 +66,7 @@ if [ "$METHOD" = "uma" ]; then
   if ! command -v nvidia-smi >/dev/null; then
     # No GPU: the CPU build of PyTorch is far smaller than the default CUDA one.
     "$APP_DIR/.venv/bin/pip" install -q torch --index-url https://download.pytorch.org/whl/cpu
-    if [ "${UMA_SETTINGS:-default}" = "default" ]; then
+    if [ "${UMA_SETTINGS:-auto}" = "default" ]; then
       # The default settings compile the model (torch.compile), which builds C++ at run time:
       # it needs a compiler and the Python headers, or every optimization fails.
       PYDEV="$("$APP_DIR/.venv/bin/python" -c 'import sys; print(f"python{sys.version_info[0]}.{sys.version_info[1]}-dev")')"
@@ -113,7 +114,7 @@ User=$RUN_USER
 WorkingDirectory=$APP_DIR
 Environment=QUMOL_DB=$APP_DIR/data/qumol.db
 Environment=QUMOL_METHOD=$METHOD
-Environment=QUMOL_UMA_SETTINGS=${UMA_SETTINGS:-default}
+Environment=QUMOL_UMA_SETTINGS=${UMA_SETTINGS:-auto}
 Environment=QUMOL_CLIENT_IP_HEADER=$( [ "$PROXY" = "cloudflare" ] && echo cf-connecting-ip )
 Environment=HF_HOME=$APP_DIR/data/cache/huggingface
 Environment=XDG_CACHE_HOME=$APP_DIR/data/cache

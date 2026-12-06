@@ -6,11 +6,13 @@ toy force field's 2 kcal/mol per atom.
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import shutil
 import sysconfig
 import threading
+from collections import OrderedDict
 
 import numpy as np
 
@@ -60,6 +62,7 @@ class ASECalculator(Calculator):
         self.optimizer = _optimizer_name()  # read once, so the version and the runs agree
         self._factory = factory
         self._calc = None
+        self._pool = None  # set when the backend keeps a model per composition
         self._params = params or {}
         self._lock = threading.RLock()
 
@@ -74,9 +77,15 @@ class ASECalculator(Calculator):
 
     @property
     def calc(self):
+        """One shared ASE calculator. A backend with ``calculator_for`` (the per-composition
+        UMA pool) is wrapped so the shared one still works for any molecule."""
         with self._lock:
             if self._calc is None:
-                self._calc = _Serialized(self._factory(), self._lock)
+                backend = self._factory()
+                if hasattr(backend, "calculator_for"):
+                    self._pool = backend
+                    backend = _PerComposition(backend)
+                self._calc = _Serialized(backend, self._lock)
             return self._calc
 
     def _atoms(self, mol: Molecule, coords):
@@ -84,7 +93,10 @@ class ASECalculator(Calculator):
 
         at = Atoms(symbols=mol.symbols, positions=np.asarray(coords, dtype=float))
         at.info.update({"charge": 0, "spin": mol.multiplicity})  # UMA's omol task reads these
-        at.calc = self.calc
+        calc = self.calc
+        # With a pool, each composition has its own model and lock, so optimizations of
+        # different molecules run in parallel instead of taking turns on one model.
+        at.calc = self._pool.calculator_for(at) if self._pool is not None else calc
         return at
 
     def _relax(self, atoms, max_steps, record=None, info=None, stage=None, on_step=None):
@@ -190,16 +202,103 @@ def _can_compile() -> bool:
     return bool(cxx) and header
 
 
+def set_torch_threads(device: str = "cpu") -> None:
+    """Threads per model call. QuMol's molecules are tiny (at most 60 atoms), so a call is many
+    small operations that don't split well: on an Apple M5, 1 thread was fastest for UMA
+    and as fast as 4 for ANI, and it leaves the other cores to parallel optimizations."""
+    n = os.environ.get("QUMOL_TORCH_THREADS", "1" if device == "cpu" else "")
+    if n:
+        import torch
+
+        torch.set_num_threads(int(n))
+
+
+class _MergedPool:
+    """UMA with its mixture of experts merged for one composition (elements, charge, spin).
+
+    UMA mixes its expert weights by composition; merging them once makes every call 1.2-2.3x
+    faster on a CPU (13 vs 29 ms for ethanol), with the same energies and forces (within
+    1e-6). fairchem merges only for a fixed composition and otherwise falls back to the
+    unmerged model for good, which is what QuMol's stream of different molecules did. So
+    each composition gets its own merged copy (about 0.2 s to make, 25 MB to keep), and the
+    most recent ones are kept for players who build isomers."""
+
+    def __init__(self, base, task: str = "omol", size: int = 8, make_calc=None):
+        self._base, self._task, self._size = base, task, size  # base: never called, never merged
+        self._make_calc = make_calc
+        self._entries: OrderedDict = OrderedDict()
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def key(atoms) -> tuple:
+        return (tuple(sorted(int(z) for z in atoms.numbers)), int(atoms.info.get("charge", 0)),
+                int(atoms.info.get("spin", 1)))
+
+    def calculator_for(self, atoms):
+        """The shared calculator for this composition, serialized by its own lock."""
+        k = self.key(atoms)
+        with self._lock:
+            if k in self._entries:
+                self._entries.move_to_end(k)
+                return self._entries[k]
+            if self._make_calc is None:
+                from fairchem.core import FAIRChemCalculator
+
+                self._make_calc = lambda unit: FAIRChemCalculator(unit, task_name=self._task)
+            # The copy merges itself on its first call. Its full-size copy of the experts
+            # lives only until then (merged: 6 M parameters instead of 291 M).
+            entry = _Serialized(self._make_calc(copy.deepcopy(self._base)), threading.RLock())
+            self._entries[k] = entry
+            while len(self._entries) > self._size:
+                self._entries.popitem(last=False)  # still usable by whoever holds it
+            return entry
+
+
+_per_composition_cls = None
+
+
+def _PerComposition(pool):
+    """An ASE calculator for any molecule: each call goes to its composition's model."""
+    global _per_composition_cls
+    if _per_composition_cls is None:
+        from ase.calculators.calculator import Calculator as AseCalculator, all_changes
+
+        class PerComposition(AseCalculator):
+            implemented_properties = ["energy", "forces"]
+
+            def __init__(self, pool):
+                super().__init__()
+                self.pool = pool
+
+            def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+                super().calculate(atoms, properties, system_changes)
+                a = self.atoms.copy()  # keeps info (charge, spin)
+                a.calc = self.pool.calculator_for(a)
+                self.results = {"energy": a.get_potential_energy(), "forces": a.get_forces().copy()}
+
+        _per_composition_cls = PerComposition
+    return _per_composition_cls(pool)
+
+
 def _uma():
     # Requires: pip install fairchem-core, plus access to the UMA weights on Hugging Face.
     from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
     model = os.environ.get("QUMOL_UMA_MODEL", "uma-s-1p2p1")
     device = os.environ.get("QUMOL_DEVICE", "cpu")
-    # fairchem's "default" uses UMA Nitro on NVIDIA GPUs (compute capability 8.x+) and a
-    # merged/compiled model elsewhere; "batch" skips merging and compiling, which may suit
-    # a CPU serving many different small molecules. Benchmark with scripts/bench_uma.py.
-    settings = os.environ.get("QUMOL_UMA_SETTINGS", "default")
+    set_torch_threads(device)
+    # "merged" (the CPU default): a merged model per composition, see _MergedPool.
+    # fairchem's "default" uses UMA Nitro on NVIDIA GPUs (compute capability 8.x+), and on a
+    # CPU merges and compiles for the first composition only, then falls back to the plain
+    # model; "batch" never merges or compiles. Benchmark with scripts/bench_uma.py.
+    settings = os.environ.get("QUMOL_UMA_SETTINGS", "auto")
+    if settings == "auto":
+        settings = "merged" if device == "cpu" else "default"
+    if settings == "merged":
+        from fairchem.core.units.mlip_unit.api.inference import InferenceSettings
+
+        merged = InferenceSettings(activation_checkpointing=False, merge_mole=True, compile=False)
+        return _MergedPool(pretrained_mlip.get_predict_unit(model, inference_settings=merged, device=device))
     if settings == "default" and device == "cpu" and not _can_compile():
         # Otherwise every optimization fails with an InductorError (InvalidCxxCompiler or a
         # missing Python.h). "batch" doesn't compile: slower, but it works.

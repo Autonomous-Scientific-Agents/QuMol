@@ -34,7 +34,7 @@ MODE="${MODE:-agent}"
 case "$MODE" in agent|daemon) ;; *) echo "!! MODE must be agent or daemon"; exit 1;; esac
 PORT="${PORT:-8010}"
 METHOD="${METHOD:-toyff}"
-UMA_SETTINGS="${UMA_SETTINGS:-default}"
+UMA_SETTINGS="${UMA_SETTINGS:-auto}"
 TAILSCALE="${TAILSCALE:-off}"
 TS_PORT="${TS_PORT:-8443}"
 CF_TOKEN_FILE="${CF_TOKEN_FILE:-}"
@@ -187,7 +187,7 @@ if [ "$METHOD" = "uma" ]; then
     [ -z "$TOKEN" ] && [ -n "$f" ] && [ -f "$f" ] && TOKEN="$(sed -n 's/^HF_TOKEN=//p' "$f")"
   done
   # The token goes in on stdin, not the command line, so other processes can't see it.
-  # QUMOL_UMA_SETTINGS=batch: load without compiling; the server compiles on its first job.
+  # QUMOL_UMA_SETTINGS=batch: just load the weights, without merging or compiling.
   if ! printf '%s' "$TOKEN" | (cd "$APP_DIR" && ${RUN_AS[@]+"${RUN_AS[@]}"} env -i "${SVC_ENV[@]}" \
       QUMOL_UMA_SETTINGS=batch TORCHANI_NO_WARN_EXTENSIONS=1 "$PY" -c '
 import os, sys
