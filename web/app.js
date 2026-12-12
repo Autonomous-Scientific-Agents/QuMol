@@ -1777,25 +1777,55 @@ function showRecover(){
   back.onclick = () => showWelcome();
 }
 
-let lbCats = null, lbCurrent = 'overall';
+const leaderboardTabs = {
+  overall: 'Overall',
+  weekly: 'This week',
+  discoveries: 'Discoveries',
+  cook: 'Chefs',
+  puzzles: 'Puzzles',
+};
+const leaderboardLimit = 50;
+let lbCurrent = 'overall';
 async function showLeaderboard(cat = lbCurrent){
   if(!ONLINE) return toast('Leaderboards need the QuMol server');
   lbCurrent = cat;
   try{
-    if(!lbCats) lbCats = await api('/api/leaderboards');
-    const data = await api('/api/leaderboard/' + cat);
+    const data = await api(`/api/leaderboard/${cat}?limit=${leaderboardLimit}`);
     const card = openCard();
     const h = document.createElement('h2'); h.textContent = '🏆 ' + data.title; card.appendChild(h);
     const tabs = document.createElement('div'); tabs.className = 'tabs';
-    for(const k of Object.keys(lbCats)){
-      const b = document.createElement('button'); b.textContent = k; b.className = k === cat ? 'on' : '';
-      b.onclick = () => { SFX.tick(); showLeaderboard(k); };
+    for(const [category, label] of Object.entries(leaderboardTabs)){
+      const b = document.createElement('button'); b.textContent = label;
+      b.classList.toggle('on', category === cat);
+      b.setAttribute('aria-pressed', String(category === cat));
+      b.onclick = () => { SFX.tick(); showLeaderboard(category); };
       tabs.appendChild(b);
     }
     card.appendChild(tabs);
     if(!data.rows.length){ const p = document.createElement('p'); p.textContent = 'Nobody here yet. Be the first!'; card.appendChild(p); }
     const medal = ['🥇','🥈','🥉'];
-    data.rows.forEach(r => card.appendChild(lineEl(`${medal[r.rank-1] || r.rank + '.'} ${r.nickname}`, String(r.value), null, r.nickname === nick ? 'me' : '')));
+    const playerLabel = r => `${medal[r.rank-1] || r.rank + '.'} ${r.nickname}`;
+    if(cat === 'puzzles' && data.rows.length){
+      const table = document.createElement('table');
+      table.className = 'puzzle-ranks';
+      const header = table.createTHead().insertRow();
+      for(const label of ['Player', 'All-time', 'Weekly', 'Daily']){
+        const cell = document.createElement('th'); cell.scope = 'col'; cell.textContent = label;
+        header.appendChild(cell);
+      }
+      const body = table.createTBody();
+      for(const r of data.rows){
+        const row = body.insertRow();
+        row.classList.toggle('me', r.nickname === nick);
+        row.insertCell().textContent = playerLabel(r);
+        for(const score of [r.all_time, r.weekly, r.daily]){
+          row.insertCell().textContent = score.toLocaleString();
+        }
+      }
+      card.appendChild(table);
+    }else{
+      data.rows.forEach(r => card.appendChild(lineEl(playerLabel(r), String(r.value), null, r.nickname === nick ? 'me' : '')));
+    }
     closeBtn(card, 'Close');
   }catch(e){ toast(e.message); }
 }
@@ -1843,8 +1873,8 @@ async function showPuzzles(){
   }
   const rnd = document.createElement('button'); rnd.id = 'ovBtn'; rnd.textContent = `🎲 Random puzzle (${d.total_puzzles} molecules)`;
   rnd.onclick = () => startPuzzle({});
-  const lb = document.createElement('button'); lb.className = 'link'; lb.textContent = '🏆 Puzzle leaderboards';
-  lb.onclick = () => showLeaderboard('puzzle_daily');
+  const lb = document.createElement('button'); lb.className = 'link'; lb.textContent = '🏆 Puzzles leaderboard';
+  lb.onclick = () => showLeaderboard('puzzles');
   card.append(rnd, lb);
   closeBtn(card, 'Close');
 }
@@ -1873,8 +1903,8 @@ function showAllSolved(d, everything){
     rnd.onclick = () => startPuzzle({});
     card.appendChild(rnd);
   }
-  const lb = document.createElement('button'); lb.className = 'link'; lb.textContent = '🏆 Puzzle leaderboards';
-  lb.onclick = () => showLeaderboard('puzzle_daily');
+  const lb = document.createElement('button'); lb.className = 'link'; lb.textContent = '🏆 Puzzles leaderboard';
+  lb.onclick = () => showLeaderboard('puzzles');
   const out = document.createElement('button'); out.className = 'link'; out.textContent = 'Back to free building';
   out.onclick = () => { $('ov').classList.add('hidden'); exitPuzzle(); };
   card.append(lb, out);

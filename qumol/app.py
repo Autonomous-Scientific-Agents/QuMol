@@ -610,31 +610,18 @@ LEADERBOARDS = {
 }
 
 
-PUZZLE_BOARDS = {  # ranked by puzzles solved, then by lowest total solve time
-    "puzzle_daily": "Today's puzzles",
-    "puzzles": "Puzzle solvers (all time)",
-}
-
-
-def _clock(sec: float) -> str:
-    sec = int(round(sec))
-    h, rem = divmod(sec, 3600)
-    m, s = divmod(rem, 60)
-    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
-
-
 @app.get("/api/leaderboards")
 def leaderboard_list():
     cats = {k: v[0] for k, v in LEADERBOARDS.items()}
     cats["records"] = "Record holders (lowest energy per formula)"
-    cats.update(PUZZLE_BOARDS)
+    cats["puzzles"] = "Puzzles"
     return cats
 
 
 @app.get("/api/leaderboard/{category}")
 def leaderboard(category: str, request: Request, limit: int = Query(20, ge=1, le=100)):
     limiter.hit("read:" + client_ip(request), READS_PER_IP_MIN, 60)
-    if category != "records" and category not in LEADERBOARDS and category not in PUZZLE_BOARDS:
+    if category not in leaderboard_list():
         raise HTTPException(404, f"Unknown leaderboard; try one of {list(leaderboard_list())}")
 
     def compute():
@@ -648,22 +635,20 @@ def leaderboard(category: str, request: Request, limit: int = Query(20, ge=1, le
 
 
 def _leaderboard(con, category: str, limit: int):
-    if category in PUZZLE_BOARDS:
-        day_clause, args = ("AND day=?", (puzzles.today(),)) if category == "puzzle_daily" else ("", ())
-        # Each puzzle counts once per player (free play and daily solves of the same
-        # molecule are separate counted solves), with its fastest counted time.
+    if category == "puzzles":
         rows = con.execute(
-            f"""SELECT p.nickname, COUNT(*) AS solved, SUM(a.seconds) AS seconds
-                FROM (SELECT player_id, puzzle_id, MIN(solved_at - started_at) AS seconds
-                      FROM puzzle_attempts WHERE counted=1 {day_clause} GROUP BY player_id, puzzle_id) a
-                JOIN players p ON p.id=a.player_id GROUP BY p.id
-                ORDER BY solved DESC, seconds ASC LIMIT ?""",
-            (*args, limit),
+            """SELECT p.nickname, SUM(a.score) AS all_time,
+                      SUM(CASE WHEN a.solved_at >= unixepoch('now', '-7 days') THEN a.score ELSE 0 END) AS weekly,
+                      SUM(CASE WHEN a.solved_at >= unixepoch('now', 'start of day') THEN a.score ELSE 0 END) AS daily
+               FROM puzzle_attempts a JOIN players p ON p.id=a.player_id
+               WHERE a.counted=1
+               GROUP BY p.id
+               HAVING all_time > 0
+               ORDER BY all_time DESC, weekly DESC, daily DESC, p.nickname ASC LIMIT ?""",
+            (limit,),
         ).fetchall()
-        return {"category": category, "title": PUZZLE_BOARDS[category],
-                "rows": [{"rank": i + 1, "nickname": r["nickname"], "solved": r["solved"],
-                          "seconds": round(r["seconds"], 1),
-                          "value": f"{r['solved']} solved · {_clock(r['seconds'])}"} for i, r in enumerate(rows)]}
+        return {"category": category, "title": "Puzzles",
+                "rows": [{"rank": i + 1, **dict(r)} for i, r in enumerate(rows)]}
     elif category == "records":
         mid = db.method_id(con, get_calculator(), create=False)  # no row yet: no records yet
         rows = con.execute(

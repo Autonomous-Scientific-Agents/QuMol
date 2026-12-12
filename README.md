@@ -215,7 +215,7 @@ The server is authoritative: it recomputes every energy itself, so scores can't 
 | POST | `/api/submissions/stream` | the same body, streamed as newline-delimited JSON: `start` (method, atom count, `reused`), then `frame` events (`coords` plus the `points` [stage, step, energy, max force] since the last frame), keep-alive `ping`s, and finally `result` (the usual response) or `error` (`status`, `detail`). The calculation finishes and is stored even if the client disconnects |
 | GET | `/api/submissions/mine` | the player's history |
 | GET | `/api/leaderboards` | the available categories |
-| GET | `/api/leaderboard/{category}` | overall, hand, xyz, cook, weekly, small, discoveries, molecules, records, puzzle_daily, puzzles |
+| GET | `/api/leaderboard/{category}` | overall, hand, xyz, cook, weekly, small, discoveries, molecules, records, puzzles |
 | GET | `/api/geometries/{id}.xyz` | standardized geometry |
 | GET | `/api/stats`, `/api/health` | health includes the QuMol `version` and the deployed git `commit` (shown in the ☰ menu and the ? card) |
 
@@ -244,6 +244,8 @@ All points need a **stable** molecule with a readable SMILES. Otherwise the card
 
 A player's ⭐ total is the sum of their build scores and their counted puzzle scores (see Puzzle mode). It is computed from both tables on every read (`db.player_total`), so puzzle points earned before this rule also count. The point leaderboards (overall, weekly) include puzzle points too.
 
+The game shows up to 50 players each on Overall, This week, Discoveries, Chefs and Puzzles.
+
 ## Badges
 
 Badges are fun titles for playing; they don't add points. They are defined in **`qumol/badges.toml`**: edit a title, icon, hint or threshold there and the server picks it up on the next request (no restart). The file's header explains the rules.
@@ -265,7 +267,7 @@ The 🧩 button opens puzzles: the player gets a molecule's name, formula and SM
 - After solving, the experimental structure appears as a green outline over the player's, with the bond lengths that differ most.
 - During a puzzle, examples and XYZ editing are off (📏 Measure stays on, to help match the lengths and angles); the player's own work comes back on exit.
 
-Every day (UTC) brings five puzzles from easy to hard, the same for everyone, plus random puzzles from the whole set. Only a player's first solve of each puzzle counts: once in free play, and once each time it is a daily puzzle. On the all-time board each puzzle counts once, with its fastest counted time. Puzzle leaderboards (`puzzle_daily`, `puzzles`) rank by puzzles solved, then by lowest total time.
+Every day (UTC) brings five puzzles from easy to hard, the same for everyone, plus random puzzles from the whole set. Only a player's first solve of each puzzle counts: once in free play, and once each time it is a daily puzzle. The Puzzles leaderboard sums points from counted solves in free play and daily puzzles. It ranks by all-time points, then points from the last seven days, then points earned today (UTC).
 
 Reference structures: the 80 SE100 molecules in `puzzles/se100_geometries.json` (see `puzzles/README.md`). Extra sets in the same format, for example a private CCCBDB set kept out of the repo (`scripts/build_cccbdb_puzzles.py`), are loaded from any `*.json` in a `puzzles/` folder next to the database (`data/puzzles/` in a deployment), or from `QUMOL_PUZZLE_FILES=/path/a.json:/path/b.json`. Restart the server after adding one.
 

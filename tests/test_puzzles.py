@@ -24,7 +24,7 @@ def _water(scale=1.0, shift=0.0):
     return [{"el": e, "x": x + shift, "y": y, "z": z} for e, x, y, z in atoms], [[0, 1, 1], [0, 2, 1]]
 
 
-def test_daily_set_and_solving(client):
+def test_daily_set_and_solving(client, monkeypatch):
     from qumol import puzzles
 
     h, _ = player(client)
@@ -78,55 +78,57 @@ def test_daily_set_and_solving(client):
     other, _ = player(client, "eve")
     assert client.post("/api/puzzles/solve", headers=other, json={"attempt_id": aid, "atoms": atoms, "bonds": bonds}).status_code == 404
 
+    # A daily solve earns points even if the player already solved that puzzle in free play.
+    monkeypatch.setattr(puzzles, "daily", lambda day=None: [puzzles.load()["se100-water"]])
+    daily_attempt = client.post("/api/puzzles/start", headers=h, json={
+        "puzzle_id": "se100-water", "daily": True,
+    }).json()
+    assert not daily_attempt["practice"]
+    daily_solve = client.post("/api/puzzles/solve", headers=h, json={
+        "attempt_id": daily_attempt["attempt_id"], "atoms": atoms, "bonds": bonds,
+    }).json()
+    assert daily_solve["score"] > 0
+    row = client.get("/api/leaderboard/puzzles").json()["rows"][0]
+    assert row["all_time"] == row["weekly"] == row["daily"] == ok["score"] + daily_solve["score"]
 
-def test_puzzle_leaderboard_ranks_by_solved_then_time(client, monkeypatch):
-    import time
+
+def test_puzzle_leaderboard_ranks_by_all_time_then_weekly_then_daily(client):
+    from datetime import datetime, timedelta, timezone
 
     from qumol import db
 
-    fast, _ = player(client, "fast")
-    slow, _ = player(client, "slow")
-    many, _ = player(client, "many")
-    atoms, bonds = _water()
-
-    def solve(h, pid, took):
-        a = client.post("/api/puzzles/start", json={"puzzle_id": pid}, headers=h).json()["attempt_id"]
-        con = db.connect()
-        with con:  # pretend the puzzle was started `took` seconds ago
-            con.execute("UPDATE puzzle_attempts SET started_at=? WHERE id=?", (time.time() - took, a))
-        con.close()
-        return client.post("/api/puzzles/solve", headers=h, json={"attempt_id": a, "atoms": atoms, "bonds": bonds}).json()
-
-    assert solve(fast, "se100-water", 30)["correct"]
-    assert solve(slow, "se100-water", 300)["correct"]
-    assert solve(many, "se100-water", 900)["correct"]
-    a = client.post("/api/puzzles/start", json={"puzzle_id": "se100-ammonia"}, headers=many).json()["attempt_id"]
-    t = np.radians(106.94)
-    nh3 = [{"el": "N", "x": 0, "y": 0, "z": 0}] + [
-        {"el": "H", "x": float(1.011 * np.cos(k * 2 * np.pi / 3) * 0.94), "y": float(1.011 * np.sin(k * 2 * np.pi / 3) * 0.94),
-         "z": -0.37} for k in range(3)]
-    r = client.post("/api/puzzles/solve", headers=many, json={"attempt_id": a, "atoms": nh3,
-                                                             "bonds": [[0, 1, 1], [0, 2, 1], [0, 3, 1]]}).json()
-    assert r["correct"], r
+    for nickname in ("veteran", "today", "yesterday", "recent"):
+        player(client, nickname)
+    now = datetime.now(timezone.utc)
+    yesterday = (now - timedelta(days=1)).timestamp()
+    older = (now - timedelta(days=8)).timestamp()
+    con = db.connect()
+    with con:
+        con.executemany(
+            """INSERT INTO puzzle_attempts (player_id, puzzle_id, day, started_at, solved_at, counted, score)
+               SELECT id, ?, ?, ?, ?, ?, ? FROM players WHERE nickname=?""",
+            [
+                ("se100-water", None, older, older, 1, 120, "veteran"),
+                ("se100-water", (now - timedelta(days=1)).date().isoformat(), yesterday, yesterday, 1, 40, "today"),
+                ("se100-water", None, now.timestamp(), now.timestamp(), 1, 20, "today"),
+                ("se100-ammonia", None, older, older, 1, 40, "today"),
+                ("se100-water", None, yesterday, yesterday, 1, 60, "yesterday"),
+                ("se100-ammonia", None, older, older, 1, 40, "yesterday"),
+                ("se100-water", None, now.timestamp(), now.timestamp(), 1, 50, "recent"),
+                ("se100-ammonia", None, older, older, 1, 50, "recent"),
+                ("se100-water", None, now.timestamp(), now.timestamp(), 0, 999, "recent"),
+            ],
+        )
+    con.close()
     rows = client.get("/api/leaderboard/puzzles").json()["rows"]
-    assert [x["nickname"] for x in rows] == ["many", "fast", "slow"]  # most solved first, then fastest
-    assert rows[0]["solved"] == 2 and rows[1]["value"].startswith("1 solved · 0:3")
-
-    # solving water again as a daily puzzle is a counted solve, but it's still one puzzle
-    from qumol import puzzles
-    monkeypatch.setattr(puzzles, "daily", lambda day=None: [puzzles.load()["se100-water"]])
-    a = client.post("/api/puzzles/start", json={"puzzle_id": "se100-water", "daily": True}, headers=fast).json()
-    assert not a["practice"]
-    r = client.post("/api/puzzles/solve", headers=fast, json={"attempt_id": a["attempt_id"], "atoms": atoms,
-                                                             "bonds": bonds}).json()
-    assert r["score"] > 0
-    from qumol.security import read_cache
-    read_cache.clear()
-    rows = {x["nickname"]: x for x in client.get("/api/leaderboard/puzzles").json()["rows"]}
-    assert rows["fast"]["solved"] == 1
-    # and free play after a daily solve is counted too (each is counted once, in either order)
-    b = client.post("/api/puzzles/start", json={"puzzle_id": "se100-water"}, headers=slow).json()
-    assert b["practice"]
+    assert [(r["nickname"], r["all_time"], r["weekly"], r["daily"]) for r in rows] == [
+        ("veteran", 120, 0, 0),
+        ("today", 100, 60, 20),
+        ("yesterday", 100, 60, 0),
+        ("recent", 100, 50, 50),
+    ]
+    assert [r["rank"] for r in rows] == [1, 2, 3, 4]
+    assert "puzzle_daily" not in client.get("/api/leaderboards").json()
 
 
 def test_symmetry_aware_rmsd():
